@@ -13,7 +13,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -parse-as-library \
   -target "$(uname -m)-apple-macos14.0" \
-  Sources/ClaudePermInspector.swift \
+  Sources/*.swift \
   -o "$APP/Contents/MacOS/ClaudePermInspector"
 cp Info.plist "$APP/Contents/Info.plist"
 
