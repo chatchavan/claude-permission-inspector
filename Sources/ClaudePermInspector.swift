@@ -35,13 +35,16 @@ func permissionName(_ service: String) -> String {
 }
 
 func entryOrder(_ a: Entry, _ b: Entry) -> Bool {
-    (a.client, a.status == "allowed" ? 0 : 1, a.permission) < (b.client, b.status == "allowed" ? 0 : 1, b.permission)
+    (a.client, category(of: a.service), a.status == "allowed" ? 0 : 1, a.permission)
+        < (b.client, category(of: b.service), b.status == "allowed" ? 0 : 1, b.permission)
 }
 
 let serviceNames: [String: String] = [
     "kTCCServiceAccessibility": "Accessibility",
+    "kTCCServiceAccessibilityPerTarget": "Accessibility (per target app)",
     "kTCCServiceAddressBook": "Contacts",
     "kTCCServiceAppleEvents": "Automation (Apple Events)",
+    "kTCCServiceAudioCapture": "System Audio Recording",
     "kTCCServiceBluetoothAlways": "Bluetooth",
     "kTCCServiceCalendar": "Calendars",
     "kTCCServiceCamera": "Camera",
@@ -50,7 +53,9 @@ let serviceNames: [String: String] = [
     "kTCCServiceFileProviderDomain": "File Provider",
     "kTCCServiceFileProviderPresence": "File Provider Presence",
     "kTCCServiceFocusStatus": "Focus Status",
+    "kTCCServiceExternalCameraMedia": "Files on Cameras & External Storage",
     "kTCCServiceListenEvent": "Input Monitoring",
+    "kTCCServiceListenEventPerTarget": "Input Monitoring (per target app)",
     "kTCCServiceLiverpool": "Location (Liverpool)",
     "kTCCServiceMediaLibrary": "Media & Apple Music",
     "kTCCServiceMicrophone": "Microphone",
@@ -58,6 +63,7 @@ let serviceNames: [String: String] = [
     "kTCCServicePhotos": "Photos",
     "kTCCServicePhotosAdd": "Photos (Add Only)",
     "kTCCServicePostEvent": "Accessibility (Post Events)",
+    "kTCCServicePostEventPerTarget": "Accessibility (Post Events, per target app)",
     "kTCCServiceReminders": "Reminders",
     "kTCCServiceRemoteDesktop": "Remote Desktop",
     "kTCCServiceScreenCapture": "Screen & System Audio Recording",
@@ -65,22 +71,68 @@ let serviceNames: [String: String] = [
     "kTCCServiceSystemPolicyAllFiles": "Full Disk Access",
     "kTCCServiceSystemPolicyAppBundles": "App Management",
     "kTCCServiceSystemPolicyAppData": "App Data (other apps' containers)",
+    "kTCCServiceSystemPolicyAppDataDetailed": "App Data (other apps' Application Support)",
     "kTCCServiceSystemPolicyDesktopFolder": "Files: Desktop Folder",
     "kTCCServiceSystemPolicyDeveloperFiles": "Files: Developer Files",
     "kTCCServiceSystemPolicyDocumentsFolder": "Files: Documents Folder",
     "kTCCServiceSystemPolicyDownloadsFolder": "Files: Downloads Folder",
     "kTCCServiceSystemPolicyNetworkVolumes": "Files: Network Volumes",
+    "kTCCServiceSystemPolicyPrivateFolders": "Files: Private Folders",
     "kTCCServiceSystemPolicyRemovableVolumes": "Files: Removable Volumes",
     "kTCCServiceSystemPolicySysAdminFiles": "Files: System Admin Files",
     "kTCCServiceUbiquity": "iCloud",
     "kTCCServiceUserTracking": "Tracking",
+    "kTCCServiceVirtualMachineNetworking": "Virtual Machine Networking",
     "kTCCServiceWebBrowserPublicKeyCredential": "Passkeys (Web Browser)",
 ]
+
+// Category column. Approximates the grouping of System Settings › Privacy &
+// Security in macOS 27 ("Device Control and Data Access" collects the services
+// that let an app read or drive other apps and input).
+let serviceCategories: [String: String] = {
+    let groups: [String: [String]] = [
+        "Device Control and Data Access": [
+            "Accessibility", "AccessibilityPerTarget", "PostEvent", "PostEventPerTarget", "ListenEvent",
+            "ListenEventPerTarget", "AppleEvents", "ScreenCapture", "RemoteDesktop",
+        ],
+        "Files & Folders": [
+            "SystemPolicyAllFiles", "SystemPolicyDesktopFolder", "SystemPolicyDocumentsFolder",
+            "SystemPolicyDownloadsFolder", "SystemPolicyNetworkVolumes", "SystemPolicyRemovableVolumes",
+            "SystemPolicyDeveloperFiles", "SystemPolicySysAdminFiles", "SystemPolicyPrivateFolders",
+            "SystemPolicyAppData", "SystemPolicyAppDataDetailed", "FileProviderDomain", "FileProviderPresence",
+            "ExternalCameraMedia", "Ubiquity",
+        ],
+        "Media & Recording": [
+            "Camera", "Microphone", "AudioCapture", "SpeechRecognition", "MediaLibrary", "Photos", "PhotosAdd",
+        ],
+        "Personal Data": [
+            "AddressBook", "Calendar", "Reminders", "FocusStatus", "Liverpool", "Motion", "UserTracking",
+        ],
+        "System & Developer": [
+            "SystemPolicyAppBundles", "DeveloperTool", "EndpointSecurityClient", "VirtualMachineNetworking",
+            "BluetoothAlways", "WebBrowserPublicKeyCredential",
+        ],
+    ]
+    var map: [String: String] = [:]
+    for (category, services) in groups { for s in services { map["kTCCService" + s] = category } }
+    return map
+}()
+
+func category(of service: String) -> String {
+    service == "Notifications" ? "Notifications" : serviceCategories[service] ?? "Other"
+}
 
 // Anchors of the Privacy & Security pane in System Settings, keyed by TCC service.
 let privacyAnchors: [String: String] = [
     "kTCCServiceAccessibility": "Privacy_Accessibility",
+    "kTCCServiceAccessibilityPerTarget": "Privacy_Accessibility",
     "kTCCServicePostEvent": "Privacy_Accessibility",
+    "kTCCServicePostEventPerTarget": "Privacy_Accessibility",
+    "kTCCServiceListenEventPerTarget": "Privacy_ListenEvent",
+    "kTCCServiceAudioCapture": "Privacy_AudioCapture",
+    "kTCCServiceExternalCameraMedia": "Privacy_FilesAndFolders",
+    "kTCCServiceSystemPolicyPrivateFolders": "Privacy_FilesAndFolders",
+    "kTCCServiceSystemPolicyAppDataDetailed": "Privacy_FilesAndFolders",
     "kTCCServiceAddressBook": "Privacy_Contacts",
     "kTCCServiceAppleEvents": "Privacy_Automation",
     "kTCCServiceBluetoothAlways": "Privacy_Bluetooth",
@@ -457,6 +509,8 @@ struct ContentView: View {
             .width(24)
             TableColumn("App") { e in Text(appLabel(e)).help(e.client) }
                 .width(min: 140, ideal: 190)
+            TableColumn("Category") { e in Text(category(of: e.service)) }
+                .width(min: 110, ideal: 170)
             TableColumn("Permission") { e in Text(e.permission).help(e.service) }
                 .width(min: 150, ideal: 220)
             TableColumn("Detail") { e in
@@ -542,7 +596,7 @@ struct ContentView: View {
             for e in shown(entries) {
                 var detail = [e.target, e.reason, e.scope].compactMap { $0 }
                 if let m = e.modified { detail.append(m.formatted()) }
-                lines.append("\(e.client)\t\(e.permission)\t\(e.status)\t\(detail.joined(separator: "; "))")
+                lines.append("\(e.client)\t\(category(of: e.service))\t\(e.permission)\t\(e.status)\t\(detail.joined(separator: "; "))")
             }
         }
         add(report.entries)
