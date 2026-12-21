@@ -3,6 +3,10 @@
 A small macOS app that lists the privacy permissions (TCC) and notification
 settings granted to `Claude.app` (Claude desktop) and `claude.app` (Claude Code).
 Each row has a button that opens the matching page in System Settings.
+Per-user privacy grants of bundle-identified apps also have a reset button
+that runs `tccutil reset`: the app asks again next time (it is reset, not
+denied). With "Show denied", denied entries get a trash button that removes
+the entry the same way. System-scope, path-based and notification rows have no reset button.
 
 ## Build
 

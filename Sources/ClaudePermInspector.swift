@@ -109,6 +109,29 @@ func settingsURL(for e: Entry) -> URL {
     return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
 }
 
+/// `tccutil` only handles per-user TCC services of bundle-identified clients.
+/// System-scope grants need admin rights, path clients can't be named, and
+/// notifications aren't in TCC.
+func canReset(_ e: Entry) -> Bool {
+    e.scope == "user" && !e.clientIsPath && e.service.hasPrefix("kTCCService")
+}
+
+/// Runs `tccutil reset <service> <bundle id>`; returns an error message on failure.
+func resetPermission(_ e: Entry) -> String? {
+    let tccutil = Process()
+    tccutil.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+    tccutil.arguments = ["reset", e.service.replacingOccurrences(of: "kTCCService", with: ""), e.client]
+    let pipe = Pipe()
+    tccutil.standardOutput = pipe
+    tccutil.standardError = pipe
+    do { try tccutil.run() } catch { return error.localizedDescription }
+    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    tccutil.waitUntilExit()
+    guard tccutil.terminationStatus != 0 else { return nil }
+    let message = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    return message.isEmpty ? "tccutil exited with status \(tccutil.terminationStatus)" : message
+}
+
 let authValues: [Int: String] = [0: "denied", 1: "unknown", 2: "allowed", 3: "limited"]
 
 let authReasons: [Int: String] = [
@@ -279,6 +302,8 @@ struct ClaudePermInspectorApp: App {
 struct ContentView: View {
     @State private var report = Report()
     @State private var showDenied = false
+    @State private var pendingReset: Entry?
+    @State private var resetError: String?
 
     private var visible: [Entry] {
         showDenied ? report.entries : report.entries.filter { $0.status == "allowed" || $0.status == "limited" }
@@ -308,15 +333,27 @@ struct ContentView: View {
                     .help("Show \(e.permission) in System Settings")
                 }
                 .width(24)
+                TableColumn("") { e in
+                    if canReset(e) {
+                        Button { pendingReset = e } label: {
+                            Image(systemName: e.status == "denied" ? "trash" : "arrow.counterclockwise")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(e.status == "denied"
+                            ? "Remove the denied \(e.permission) entry with tccutil"
+                            : "Reset \(e.permission) with tccutil")
+                    }
+                }
+                .width(24)
                 TableColumn("App") { e in Text(appLabel(e)).help(e.client) }
                     .width(min: 140, ideal: 190)
                 TableColumn("Permission") { e in Text(e.permission).help(e.service) }
                     .width(min: 150, ideal: 220)
-                TableColumn("Status") { e in statusLabel(e.status) }
-                    .width(min: 80, ideal: 90)
                 TableColumn("Detail") { e in
                     Text(e.target.map { e.service == "kTCCServiceAppleEvents" ? "→ \($0)" : $0 } ?? "")
                 }
+                TableColumn("Status") { e in statusLabel(e.status) }
+                    .width(min: 80, ideal: 90)
                 TableColumn("Granted by") { e in Text(e.reason ?? "") }
                     .width(min: 80, ideal: 110)
                 TableColumn("Scope") { e in Text(e.scope) }
@@ -342,6 +379,44 @@ struct ContentView: View {
                 .keyboardShortcut("r")
         }
         .onAppear { report = loadReport() }
+        .alert(
+            pendingReset?.status == "denied" ? "Remove denied entry?" : "Reset permission?",
+            isPresented: Binding(get: { pendingReset != nil }, set: { if !$0 { pendingReset = nil } }),
+            presenting: pendingReset
+        ) { e in
+            Button(e.status == "denied" ? "Remove" : "Reset", role: .destructive) {
+                resetError = resetPermission(e)
+                report = loadReport()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { e in
+            Text(resetMessage(e))
+        }
+        .alert(
+            "Couldn’t reset permission",
+            isPresented: Binding(get: { resetError != nil }, set: { if !$0 { resetError = nil } }),
+            presenting: resetError
+        ) { _ in
+            Button("OK") {}
+        } message: { Text($0) }
+    }
+
+    private func resetMessage(_ e: Entry) -> String {
+        if e.status == "denied" {
+            var text = "The denied “\(e.permission)” entry of \(appLabel(e)) will be removed, "
+                + "so the app can ask for it again."
+            if e.service == "kTCCServiceAppleEvents" {
+                text += " All Automation entries of this app are removed, not only the selected one."
+            }
+            return text
+        }
+        var text = "\(appLabel(e)) will lose “\(e.permission)” and ask again the next time it needs it. "
+            + "This resets the permission; it does not deny it."
+        if e.service == "kTCCServiceAppleEvents" {
+            text += " All Automation targets of this app are reset, not only the selected one."
+        }
+        text += " A running app may keep access until it is restarted."
+        return text
     }
 
     private var accessBanner: some View {
