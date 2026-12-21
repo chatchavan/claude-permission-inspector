@@ -93,10 +93,10 @@ let serviceCategories: [String: String] = {
     let groups: [String: [String]] = [
         "Device Control and Data Access": [
             "Accessibility", "AccessibilityPerTarget", "PostEvent", "PostEventPerTarget", "ListenEvent",
-            "ListenEventPerTarget", "AppleEvents", "ScreenCapture", "RemoteDesktop",
+            "ListenEventPerTarget", "AppleEvents", "ScreenCapture", "RemoteDesktop", "SystemPolicyAllFiles",
         ],
         "Files & Folders": [
-            "SystemPolicyAllFiles", "SystemPolicyDesktopFolder", "SystemPolicyDocumentsFolder",
+            "SystemPolicyDesktopFolder", "SystemPolicyDocumentsFolder",
             "SystemPolicyDownloadsFolder", "SystemPolicyNetworkVolumes", "SystemPolicyRemovableVolumes",
             "SystemPolicyDeveloperFiles", "SystemPolicySysAdminFiles", "SystemPolicyPrivateFolders",
             "SystemPolicyAppData", "SystemPolicyAppDataDetailed", "FileProviderDomain", "FileProviderPresence",
@@ -151,7 +151,6 @@ let privacyAnchors: [String: String] = [
     "kTCCServiceRemoteDesktop": "Privacy_RemoteDesktop",
     "kTCCServiceScreenCapture": "Privacy_ScreenCapture",
     "kTCCServiceSpeechRecognition": "Privacy_SpeechRecognition",
-    "kTCCServiceSystemPolicyAllFiles": "Privacy_AllFiles",
     "kTCCServiceSystemPolicyAppBundles": "Privacy_AppBundles",
     "kTCCServiceSystemPolicyAppData": "Privacy_AppContainer",
     "kTCCServiceSystemPolicyDesktopFolder": "Privacy_FilesAndFolders",
@@ -165,13 +164,17 @@ let privacyAnchors: [String: String] = [
     "kTCCServiceWebBrowserPublicKeyCredential": "Privacy_PasskeyAccess",
 ]
 
-/// System Settings URL for an entry; unknown anchors fall back to Privacy & Security.
+let privacyPane = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+
+/// System Settings URL for an entry; services without a working anchor open
+/// the Privacy & Security overview. Full Disk Access is one of them: on macOS
+/// 27.3 `Privacy_AllFiles` lands on Files & Folders, which has no switches.
 func settingsURL(for e: Entry) -> URL {
     if e.service == "Notifications" {
         return URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(e.client)")!
     }
-    let anchor = privacyAnchors[e.service] ?? "Privacy"
-    return URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!
+    guard let anchor = privacyAnchors[e.service] else { return URL(string: privacyPane)! }
+    return URL(string: "\(privacyPane)?\(anchor)")!
 }
 
 /// `tccutil` only handles per-user TCC services of bundle-identified clients.
@@ -606,15 +609,15 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Can’t read the TCC permission databases").font(.headline)
                 Text(report.userDBReadable
-                    ? "Give this app Full Disk Access, then quit and reopen it. Only notification settings are shown until then."
-                    : "Give this app Full Disk Access, then quit and reopen it. Until then, stored system-wide grants are missing; the log section still works.")
+                    ? "In Privacy & Security › Full Disk Access, give this app Full Disk Access, then quit and reopen it. Only notification settings are shown until then."
+                    : "In Privacy & Security › Full Disk Access, give this app Full Disk Access, then quit and reopen it. Until then, stored system-wide grants are missing; the log section still works.")
                 ForEach(report.errors, id: \.self) {
                     Text($0).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
-                Button("Open Full Disk Access Settings…") {
-                    NSWorkspace.shared.open(URL(string:
-                        "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")!)
+                Button("Open Privacy & Security Settings…") {
+                    NSWorkspace.shared.open(URL(string: privacyPane)!)
                 }
+                .help("Then choose Full Disk Access. macOS 27.3 has no direct link to that page.")
             }
         }
         .padding(10)

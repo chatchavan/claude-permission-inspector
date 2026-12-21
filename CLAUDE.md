@@ -77,11 +77,13 @@ notifications) and **Recent decisions (log)**. The choice is made at runtime
   (the pane id System Settings itself uses). With the old
   `com.apple.preference.security?` id, `Privacy_AllFiles` (Full Disk Access)
   and `Privacy_AppData` fall back to the Privacy & Security overview.
-- `Privacy_AllFiles` with the new pane id opens **Files & Folders**, not a
-  Full Disk Access page. Unconfirmed: whether 27.3 moved Full Disk Access
-  into Files & Folders (Settings' strings mention "Full Disk Access: Choose
-  Folders can't find Files & Folders"). All other anchors behave the same
-  under both pane ids.
+- `Privacy_AllFiles` with the new pane id (which Settings' own links use)
+  opens **Files & Folders**. Full Disk Access is still a separate page in
+  the Privacy & Security list (user's screenshots, 2026-12-21), but no
+  anchor reaches it. Files & Folders now lists every app with its protected
+  folders and a "Full Disk Access" badge, without switches. So Full Disk
+  Access rows and the banner button open the Privacy & Security overview
+  (pane URL without an anchor).
 - `Privacy_PasskeyAccess` opens Passkeys Access for Web Browsers.
 - `Privacy_Accessibility` opens the page now titled "System & App Protection
   Override" (27.3 rename for apps that aren't assistive tools). The label
@@ -119,10 +121,13 @@ ever appear.
   into full and limited.
 - `kTCCServiceVoiceBanking`: seen in the log for the Claude desktop app
   (status unknown).
-- **"Autonomous Control"** (unresolved): System Settings has a page
-  `privacy-autonomous-control` whose request sheet is shared with Full Disk
-  Access, but tccd has no service with that name, so where it is stored is
-  unknown.
+- **"Autonomous Control"** (unresolved): the Settings extension has strings
+  for a page `privacy-autonomous-control` whose request sheet is shared with
+  Full Disk Access, but tccd has no service with that name and the Privacy &
+  Security list on 27.3 shows no such item: probably unreleased.
 
 The category column (`serviceCategories`) is an approximation of the System
-Settings grouping, not taken from macOS.
+Settings grouping, not taken from macOS. On 27.3 the Privacy & Security list
+groups Automation, Full Disk Access, Input Monitoring, Remote Desktop, Screen
+& System Audio Recording and System & App Protection Override together; that
+group is labelled "Device Control and Data Access" here.
