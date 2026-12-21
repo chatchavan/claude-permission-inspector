@@ -418,7 +418,8 @@ struct ClaudePermInspectorApp: App {
 
     var body: some Scene {
         WindowGroup("Claude Permission Inspector") { ContentView() }
-            .defaultSize(width: 980, height: 560)
+            .defaultSize(width: 1100, height: 700)
+            .windowResizability(.contentMinSize)
     }
 }
 
@@ -453,24 +454,23 @@ struct ContentView: View {
                 entryTable(shown(report.entries),
                            empty: showDenied ? "No matching permissions found." : "No granted permissions found. Try “Show denied”.")
             } else {
-                VSplitView {
+                VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         sectionHeader("Stored grants",
                                       "System-wide grants and notifications. macOS 27 keeps per-user grants where no app can read them.")
                         entryTable(shown(report.entries),
                                    empty: showDenied ? "No stored entries found." : "No stored grants found. Try “Show denied”.")
                     }
-                    .padding(.bottom, 6)
                     VStack(alignment: .leading, spacing: 4) {
                         sectionHeader("Recent decisions (log)", logCaption)
                         entryTable(shown(log.entries), empty: logEmptyText)
                             .overlay { if logLoading { ProgressView("Reading the system log…") } }
                     }
-                    .padding(.top, 6)
                 }
             }
         }
         .padding()
+        .frame(minWidth: 900, minHeight: 500)
         .toolbar {
             Toggle("Show denied", isOn: $showDenied)
             Button { copyReport() } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -580,6 +580,7 @@ struct ContentView: View {
             }
             .width(min: 110, ideal: 150)
         }
+        .frame(minHeight: 120, maxHeight: .infinity)
         .overlay {
             if entries.isEmpty { Text(empty).foregroundStyle(.secondary) }
         }
