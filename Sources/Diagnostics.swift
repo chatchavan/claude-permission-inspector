@@ -93,7 +93,7 @@ enum Diagnostics {
         }
         for t in rows("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'fine_grained_table_%'").map({ $0.joined() }) {
             out.append("\(t): \(rows("SELECT count(*) FROM \"\(t)\""))")
-            for r in rows("SELECT service, category, category_type, client, auth_value, auth_reason, session_expiry FROM \"\(t)\" WHERE \(claude)") {
+            for r in rows("SELECT service, category, category_type, client, auth_value, auth_reason, session_expiry, typeof(session_expiry), session_boot_uuid, session_version FROM \"\(t)\" LIMIT 5") {
                 out.append("  fine-grained row: \(r.joined(separator: " | "))")
             }
         }

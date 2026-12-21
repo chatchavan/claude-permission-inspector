@@ -153,7 +153,7 @@ let privacyAnchors: [String: String] = [
     "kTCCServiceSpeechRecognition": "Privacy_SpeechRecognition",
     "kTCCServiceSystemPolicyAllFiles": "Privacy_AllFiles",
     "kTCCServiceSystemPolicyAppBundles": "Privacy_AppBundles",
-    "kTCCServiceSystemPolicyAppData": "Privacy_AppData",
+    "kTCCServiceSystemPolicyAppData": "Privacy_AppContainer",
     "kTCCServiceSystemPolicyDesktopFolder": "Privacy_FilesAndFolders",
     "kTCCServiceSystemPolicyDocumentsFolder": "Privacy_FilesAndFolders",
     "kTCCServiceSystemPolicyDownloadsFolder": "Privacy_FilesAndFolders",
@@ -162,6 +162,7 @@ let privacyAnchors: [String: String] = [
     "kTCCServiceSystemPolicyDeveloperFiles": "Privacy_FilesAndFolders",
     "kTCCServiceSystemPolicySysAdminFiles": "Privacy_FilesAndFolders",
     "kTCCServiceUserTracking": "Privacy_Advertising",
+    "kTCCServiceWebBrowserPublicKeyCredential": "Privacy_PasskeyAccess",
 ]
 
 /// System Settings URL for an entry; unknown anchors fall back to Privacy & Security.
@@ -170,7 +171,7 @@ func settingsURL(for e: Entry) -> URL {
         return URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(e.client)")!
     }
     let anchor = privacyAnchors[e.service] ?? "Privacy"
-    return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
+    return URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!
 }
 
 /// `tccutil` only handles per-user TCC services of bundle-identified clients.
@@ -317,7 +318,56 @@ func readTCC(_ path: String, scope: String, known: Set<String>) -> ([Entry], Str
             modified: modified > 0 ? Date(timeIntervalSince1970: TimeInterval(modified)) : nil))
     }
     if let err { return ([], "\(path): \(err)") }
+
+    var tables: [String] = []
+    _ = query("SELECT name FROM sqlite_master WHERE type='table'") { tables.append(text($0, 0) ?? "") }
+
+    // Grants that tccd expired (e.g. periodic Screen Recording re-approval).
+    if tables.contains("expired") {
+        _ = query("SELECT service, client, client_type, last_modified, expired_at FROM expired") { s in
+            let client = text(s, 1) ?? ""
+            let isPath = sqlite3_column_int(s, 2) != 0
+            guard isClaudeClient(client, isPath: isPath, known: known) else { return }
+            let service = text(s, 0) ?? ""
+            let modified = sqlite3_column_int64(s, 3), expired = sqlite3_column_int64(s, 4)
+            entries.append(Entry(
+                scope: scope, client: client, clientIsPath: isPath, service: service,
+                permission: permissionName(service), status: "expired", reason: nil,
+                target: expired > 0 ? "expired \(Date(timeIntervalSince1970: TimeInterval(expired)).formatted(date: .abbreviated, time: .shortened))" : nil,
+                modified: modified > 0 ? Date(timeIntervalSince1970: TimeInterval(modified)) : nil))
+        }
+    }
+
+    // macOS 27 per-target grants (e.g. Accessibility for one target app), one
+    // table per service; category is the target, session_expiry an optional limit.
+    for table in tables where table.hasPrefix("fine_grained_table_") {
+        let sql = "SELECT service, category, client, client_type, auth_value, auth_reason, session_expiry FROM \"\(table)\""
+        _ = query(sql) { s in
+            let client = text(s, 2) ?? ""
+            let isPath = sqlite3_column_int(s, 3) != 0
+            guard isClaudeClient(client, isPath: isPath, known: known) else { return }
+            let service = text(s, 0) ?? ""
+            let auth = Int(sqlite3_column_int(s, 4)), reason = Int(sqlite3_column_int(s, 5))
+            var detail = "→ \(text(s, 1) ?? "?")"
+            if sqlite3_column_type(s, 6) != SQLITE_NULL {
+                detail += ", " + sessionExpiryText(sqlite3_column_int64(s, 6))
+            }
+            entries.append(Entry(
+                scope: scope, client: client, clientIsPath: isPath, service: service,
+                permission: permissionName(service), status: authValues[auth] ?? "\(auth)",
+                reason: authReasons[reason] ?? "\(reason)", target: detail, modified: nil))
+        }
+    }
     return (entries, nil)
+}
+
+/// session_expiry's unit is undocumented: show plausible Unix times as dates, anything else raw.
+func sessionExpiryText(_ value: Int64) -> String {
+    let date = Date(timeIntervalSince1970: TimeInterval(value))
+    if (1_600_000_000...4_000_000_000).contains(value) {
+        return "\(date < Date() ? "session ended" : "session until") \(date.formatted(date: .abbreviated, time: .shortened))"
+    }
+    return "session_expiry \(value)"
 }
 
 func readNotifications(known: Set<String>) -> [Entry] {
@@ -563,7 +613,7 @@ struct ContentView: View {
                 }
                 Button("Open Full Disk Access Settings…") {
                     NSWorkspace.shared.open(URL(string:
-                        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                        "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")!)
                 }
             }
         }
@@ -585,6 +635,7 @@ struct ContentView: View {
         case "allowed": ("checkmark.circle.fill", .green)
         case "limited": ("circle.lefthalf.filled", .yellow)
         case "denied": ("xmark.circle.fill", .red)
+        case "expired": ("clock.badge.xmark", .orange)
         default: ("questionmark.circle", .secondary)
         }
         return Label(status, systemImage: symbol).foregroundStyle(color)
