@@ -66,6 +66,11 @@ TCC.db + notifications) and **Likely permissions (guessed from the log)**. The c
 - Reading 12 h, 1 day or 3 days all take ~20 s and return the same lines:
   these entries in practice only go back to the last boot. So the look-back
   is a fixed 3 days (`logLookBack`) and the log loads in a background task.
+- `log show` is killed after 120 s (`logTimeout`) and the panel shows an error.
+- Installed Claude apps come from Launch Services
+  (`urlsForApplications(withBundleIdentifier:)`), not `mdfind`: that hung
+  forever once (2026-12-23) and left the log panel loading. Possibly due to
+  the mounted network volume `/Volumes/chat` (unconfirmed).
 - `--style ndjson`; some records have no `eventMessage`.
 
 ### One row per permission (Panels.swift, decided 2026-12-23)

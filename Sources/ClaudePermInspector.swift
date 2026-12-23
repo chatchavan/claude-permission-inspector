@@ -232,31 +232,21 @@ let userTCC = home + "/Library/Application Support/com.apple.TCC/TCC.db"
 let systemTCC = "/Library/Application Support/com.apple.TCC/TCC.db"
 let ncprefs = home + "/Library/Preferences/com.apple.ncprefs.plist"
 
+/// Installed Claude apps, bundle id -> path. Asks Launch Services, not
+/// Spotlight: `mdfind` sometimes never returns.
 func installedClaudeApps() -> [String: String] {
-    var paths = Set<String>()
-    let fm = FileManager.default
+    var paths: [String] = []
     for dir in ["/Applications", home + "/Applications"] {
-        for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? []
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
         where name.lowercased() == "claude.app" {
-            paths.insert(dir + "/" + name)
+            paths.append(dir + "/" + name)
         }
     }
-    let mdfind = Process()
-    mdfind.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
-    mdfind.arguments = [
-        "kMDItemFSName == 'claude.app'c && kMDItemContentType == 'com.apple.application-bundle'"
-    ]
-    let pipe = Pipe()
-    mdfind.standardOutput = pipe
-    mdfind.standardError = FileHandle.nullDevice
-    if (try? mdfind.run()) != nil {
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        mdfind.waitUntilExit()
-        String(decoding: data, as: UTF8.self).split(separator: "\n").forEach { paths.insert(String($0)) }
+    for id in ["com.anthropic.claudefordesktop", "com.anthropic.claude-code"] {
+        paths += NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id).map(\.path)
     }
-
     var apps: [String: String] = [:]
-    for path in paths.sorted() {
+    for path in paths {
         if let bid = Bundle(path: path)?.bundleIdentifier, apps[bid] == nil {
             apps[bid] = path
         }

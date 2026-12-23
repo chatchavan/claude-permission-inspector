@@ -17,6 +17,7 @@
 import Foundation
 
 let logLookBack = "3d"
+let logTimeout: TimeInterval = 120  // normally takes ~25 s
 
 struct LogResult {
     var entries: [Entry] = []
@@ -24,9 +25,9 @@ struct LogResult {
     var error: String?
 }
 
-func readLogDecisions() -> LogResult {
+func readLogDecisions(tool: String = "/usr/bin/log", timeout: TimeInterval = logTimeout) -> LogResult {
     let log = Process()
-    log.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+    log.executableURL = URL(fileURLWithPath: tool)
     log.arguments = [
         "show", "--last", logLookBack, "--style", "ndjson", "--predicate",
         #"subsystem == "com.apple.TCC" AND (eventMessage BEGINSWITH "AUTHREQ_CTX" OR "#
@@ -37,8 +38,16 @@ func readLogDecisions() -> LogResult {
     log.standardOutput = pipe
     log.standardError = FileHandle.nullDevice
     do { try log.run() } catch { return LogResult(error: "log show: \(error.localizedDescription)") }
+    // Killing the tool closes the pipe, which ends the read below.
+    let pid = log.processIdentifier
+    let watchdog = DispatchWorkItem { kill(pid, SIGKILL) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     log.waitUntilExit()
+    watchdog.cancel()
+    if log.terminationReason == .uncaughtSignal {
+        return LogResult(error: "Reading the log took more than \(Int(timeout)) seconds. Try Refresh.")
+    }
     guard log.terminationStatus == 0 else {
         return LogResult(error: "log show exited with status \(log.terminationStatus)")
     }
