@@ -1,4 +1,5 @@
-// Lists macOS privacy permissions (TCC + notifications) granted to Claude.app / claude.app.
+// Lists macOS privacy permissions (TCC + notifications) granted to Claude.app / claude.app
+// and the apps added in Settings.
 //
 // Reads:
 //   ~/Library/Application Support/com.apple.TCC/TCC.db   (per-user grants, macOS 14-26)
@@ -27,7 +28,8 @@ struct Entry: Identifiable, Hashable {
     let reason: String?
     let target: String?
     let modified: Date?
-    var fromLog = false
+    var fromLog = false  // only guessed from the log
+    var warning: String?  // the log contradicts the stored state
 }
 
 func permissionName(_ service: String) -> String {
@@ -200,7 +202,7 @@ func resetPermission(_ e: Entry) -> String? {
     return message.isEmpty ? "tccutil exited with status \(tccutil.terminationStatus)" : message
 }
 
-let authValues: [Int: String] = [0: "denied", 1: "unknown", 2: "allowed", 3: "limited"]
+let authValues: [Int: String] = [0: "denied", 1: "not decided", 2: "allowed", 3: "limited"]
 
 let authReasons: [Int: String] = [
     1: "error", 2: "user consent", 3: "user set", 4: "system set",
@@ -218,13 +220,11 @@ let notifBits: [(Int, String)] = [
 // MARK: - Loading
 
 struct Report {
-    var apps: [String: String] = [:]  // bundle id -> path
+    var apps: [String: String] = [:]  // installed Claude apps, bundle id -> path
     var entries: [Entry] = []
     var errors: [String] = []
     var userDBReadable = true  // false on macOS 27+: per-user grants come from the log
     var systemDBReadable = false
-
-    func check(_ e: Entry) -> LogCheck { checkLogEntry(e, stored: systemDBReadable ? entries : nil) }
 }
 
 let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -264,16 +264,7 @@ func installedClaudeApps() -> [String: String] {
     return apps
 }
 
-func isClaudeClient(_ client: String, isPath: Bool, known: Set<String>) -> Bool {
-    if client == Bundle.main.bundleIdentifier { return false }
-    let c = client.lowercased()
-    if isPath {
-        return (c as NSString).lastPathComponent.contains("claude") || c.contains("/claude.app/")
-    }
-    return known.contains(client) || c.hasPrefix("com.anthropic.") || c.contains("claude")
-}
-
-func readTCC(_ path: String, scope: String, known: Set<String>) -> ([Entry], String?) {
+func readTCC(_ path: String, scope: String) -> ([Entry], String?) {
     guard FileManager.default.fileExists(atPath: path) else { return ([], "\(path): not found") }
     var db: OpaquePointer?
     defer { sqlite3_close(db) }
@@ -309,7 +300,6 @@ func readTCC(_ path: String, scope: String, known: Set<String>) -> ([Entry], Str
     let err = query(sql) { s in
         let client = text(s, 1) ?? ""
         let isPath = sqlite3_column_int(s, 2) != 0
-        guard isClaudeClient(client, isPath: isPath, known: known) else { return }
         let service = text(s, 0) ?? ""
         let auth = Int(sqlite3_column_int(s, 3))
         let reason = sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : Int(sqlite3_column_int(s, 4))
@@ -333,7 +323,6 @@ func readTCC(_ path: String, scope: String, known: Set<String>) -> ([Entry], Str
         _ = query("SELECT service, client, client_type, last_modified, expired_at FROM expired") { s in
             let client = text(s, 1) ?? ""
             let isPath = sqlite3_column_int(s, 2) != 0
-            guard isClaudeClient(client, isPath: isPath, known: known) else { return }
             let service = text(s, 0) ?? ""
             let modified = sqlite3_column_int64(s, 3), expired = sqlite3_column_int64(s, 4)
             entries.append(Entry(
@@ -351,7 +340,6 @@ func readTCC(_ path: String, scope: String, known: Set<String>) -> ([Entry], Str
         _ = query(sql) { s in
             let client = text(s, 2) ?? ""
             let isPath = sqlite3_column_int(s, 3) != 0
-            guard isClaudeClient(client, isPath: isPath, known: known) else { return }
             let service = text(s, 0) ?? ""
             let auth = Int(sqlite3_column_int(s, 4)), reason = Int(sqlite3_column_int(s, 5))
             var detail = "→ \(text(s, 1) ?? "?")"
@@ -376,14 +364,14 @@ func sessionExpiryText(_ value: Int64) -> String {
     return "session_expiry \(value)"
 }
 
-func readNotifications(known: Set<String>) -> [Entry] {
+func readNotifications() -> [Entry] {
     guard let data = FileManager.default.contents(atPath: ncprefs),
           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
           let apps = plist["apps"] as? [[String: Any]]
     else { return [] }
     return apps.compactMap { app in
         let bid = app["bundle-id"] as? String ?? ""
-        guard isClaudeClient(bid, isPath: false, known: known) else { return nil }
+        guard !bid.isEmpty else { return nil }
         let flags = app["flags"] as? Int ?? 0
         let allowed = flags & notifAllowed != 0
         let styles = allowed ? notifBits.filter { flags & $0.0 != 0 }.map(\.1) : []
@@ -397,19 +385,18 @@ func readNotifications(known: Set<String>) -> [Entry] {
 func loadReport() -> Report {
     var report = Report()
     report.apps = installedClaudeApps()
-    let known = Set(report.apps.keys)
     // macOS 27 moved the per-user TCC.db to a SIP-protected container.
     report.userDBReadable = ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27
         || FileManager.default.fileExists(atPath: userTCC)
     var sources = [(systemTCC, "system")]
     if report.userDBReadable { sources.insert((userTCC, "user"), at: 0) }
     for (path, scope) in sources {
-        let (entries, err) = readTCC(path, scope: scope, known: known)
+        let (entries, err) = readTCC(path, scope: scope)
         report.entries += entries
         if let err { report.errors.append(err) }
         if path == systemTCC { report.systemDBReadable = err == nil }
     }
-    report.entries += readNotifications(known: known)
+    report.entries += readNotifications()
     report.entries.sort(by: entryOrder)
     return report
 }
@@ -426,67 +413,44 @@ struct ClaudePermInspectorApp: App {
 
     init() { Diagnostics.runIfRequested() }
 
+    @StateObject private var model = AppModel()
+
     var body: some Scene {
-        WindowGroup("Claude Permission Inspector") { ContentView() }
+        WindowGroup("Claude Permission Inspector") { ContentView(model: model) }
             .defaultSize(width: 1100, height: 700)
             .windowResizability(.contentMinSize)
+        Settings { SettingsView(model: model) }
     }
 }
 
 struct ContentView: View {
-    @State private var report = Report()
-    @State private var log = LogResult()
-    @State private var logLoading = false
+    @ObservedObject var model: AppModel
     @State private var showDenied = false
     @State private var pendingReset: Entry?
     @State private var resetError: String?
 
     private func shown(_ entries: [Entry]) -> [Entry] {
-        showDenied ? entries : entries.filter { $0.status == "allowed" || $0.status == "limited" }
-    }
-
-    /// Log entries are filtered by the status they are displayed with.
-    private var shownLog: [Entry] {
-        showDenied ? log.entries : log.entries.filter {
-            switch report.check($0) {
-            case .revoked: false
-            case .nowAllowed: true
-            case .asLogged, .unverifiable: isGranted($0.status)
-            }
-        }
+        showDenied ? entries : entries.filter { isGranted($0.status) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !report.errors.isEmpty { accessBanner }
+            if !model.report.errors.isEmpty { accessBanner }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Installed Claude apps").font(.headline)
-                if report.apps.isEmpty {
-                    Text("No Claude.app / claude.app bundle found (still checking for leftover grants).")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(report.apps.sorted(by: { $0.key < $1.key }), id: \.key) { bid, path in
-                    Text("\(path)  [\(bid)]").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                }
-            }
-
-            if report.userDBReadable {
-                entryTable(shown(report.entries),
+            if model.report.userDBReadable {
+                entryTable(shown(model.panels.confirmed), fromLog: false,
                            empty: showDenied ? "No matching permissions found." : "No granted permissions found. Try “Show denied”.")
             } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        sectionHeader("Stored grants",
-                                      "System-wide grants and notifications. macOS 27 keeps per-user grants where no app can read them.")
-                        entryTable(shown(report.entries),
-                                   empty: showDenied ? "No stored entries found." : "No stored grants found. Try “Show denied”.")
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        sectionHeader("Recent decisions (log)", logCaption)
-                        entryTable(shownLog, empty: logEmptyText)
-                            .overlay { if logLoading { ProgressView("Reading the system log…") } }
-                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    sectionHeader("Current permissions",
+                                  "System-wide permissions and notifications, as stored by macOS.")
+                    entryTable(shown(model.panels.confirmed), fromLog: false,
+                               empty: showDenied ? "No stored entries found." : "No granted permissions found. Try “Show denied”.")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    sectionHeader("Likely permissions (guessed from the log)", logCaption)
+                    entryTable(shown(model.panels.guessed), fromLog: true, empty: logEmptyText)
+                        .overlay { if model.logLoading { ProgressView("Reading the system log…") } }
                 }
             }
         }
@@ -496,11 +460,13 @@ struct ContentView: View {
             Toggle("Show denied", isOn: $showDenied)
             Button { copyReport() } label: { Label("Copy", systemImage: "doc.on.doc") }
                 .help("Copy the list as text")
-            Button { reload() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            SettingsLink { Label("Choose Apps", systemImage: "plus.app") }
+                .help("Choose which apps to inspect")
+            Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .keyboardShortcut("r")
-                .disabled(logLoading)
+                .disabled(model.logLoading)
         }
-        .onAppear { reload() }
+        .onAppear { model.refresh() }
         .alert(
             pendingReset?.status == "denied" ? "Remove denied entry?" : "Reset permission?",
             isPresented: Binding(get: { pendingReset != nil }, set: { if !$0 { pendingReset = nil } }),
@@ -508,7 +474,7 @@ struct ContentView: View {
         ) { e in
             Button(e.status == "denied" ? "Remove" : "Reset", role: .destructive) {
                 resetError = resetPermission(e)
-                reload()
+                model.refresh()
             }
             Button("Cancel", role: .cancel) {}
         } message: { e in
@@ -523,36 +489,19 @@ struct ContentView: View {
         } message: { Text($0) }
     }
 
-    private func reload() {
-        report = loadReport()
-        guard !report.userDBReadable, !logLoading else { return }
-        logLoading = true
-        let known = Set(report.apps.keys)
-        Task.detached {
-            let result = readLogDecisions(known: known)
-            // Reading the log takes a while: compare it with grants read after it.
-            let current = loadReport()
-            await MainActor.run {
-                report = current
-                log = result
-                logLoading = false
-            }
-        }
-    }
-
     private var logCaption: String {
-        var text = "Latest decision per permission that tccd logged in the last \(logLookBack.replacingOccurrences(of: "d", with: " days"))"
-        if let since = log.since {
-            text += " (the log goes back to \(since.formatted(date: .abbreviated, time: .shortened)))"
+        var text = "macOS hides the current state of these. Shown is its last decision"
+        if let since = model.log.since {
+            text += " since \(since.formatted(date: .abbreviated, time: .shortened))"
         }
-        text += ". A permission not requested in that time does not appear."
-        if let error = log.error { text += " Error: \(error)" }
+        text += "; permissions not requested recently are missing."
+        if let error = model.log.error { text += " Error: \(error)" }
         return text
     }
 
     private var logEmptyText: String {
-        if logLoading { return "" }
-        return showDenied ? "No logged decisions for Claude apps." : "No logged grants. Try “Show denied”."
+        if model.logLoading { return "" }
+        return showDenied ? "No logged decisions for these apps." : "No logged grants. Try “Show denied”."
     }
 
     private func sectionHeader(_ title: String, _ caption: String) -> some View {
@@ -562,7 +511,7 @@ struct ContentView: View {
         }
     }
 
-    private func entryTable(_ entries: [Entry], empty: String) -> some View {
+    private func entryTable(_ entries: [Entry], fromLog: Bool, empty: String) -> some View {
         Table(entries) {
             TableColumn("") { e in
                 Button { NSWorkspace.shared.open(settingsURL(for: e)) } label: {
@@ -584,7 +533,7 @@ struct ContentView: View {
                 }
             }
             .width(24)
-            TableColumn("App") { e in Text(appLabel(e)).help(e.client) }
+            TableColumn("App") { e in Text(appLabel(e)).help([e.client, model.apps[e.client]].compactMap { $0 }.joined(separator: "\n")) }
                 .width(min: 140, ideal: 190)
             TableColumn("Category") { e in Text(category(of: e.service)) }
                 .width(min: 110, ideal: 170)
@@ -594,12 +543,12 @@ struct ContentView: View {
                 Text(e.target.map { e.service == "kTCCServiceAppleEvents" && !e.fromLog ? "→ \($0)" : $0 } ?? "")
             }
             TableColumn("Status") { e in statusCell(e) }
-                .width(min: 80, ideal: 90)
-            TableColumn("Granted by") { e in Text(grantedBy(e) ?? "") }
+                .width(min: 90, ideal: 110)
+            TableColumn("Granted by") { e in Text(e.reason ?? "") }
                 .width(min: 80, ideal: 110)
             TableColumn("Scope") { e in Text(e.scope) }
                 .width(min: 50, ideal: 60)
-            TableColumn(entries.first?.fromLog == true ? "Last seen" : "Last modified") { e in
+            TableColumn(fromLog ? "Last seen" : "Last modified") { e in
                 Text(e.modified?.formatted(date: .abbreviated, time: .shortened) ?? "")
             }
             .width(min: 110, ideal: 150)
@@ -633,10 +582,10 @@ struct ContentView: View {
             Image(systemName: "lock.fill").foregroundStyle(.orange).font(.title2)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Can’t read the TCC permission databases").font(.headline)
-                Text(report.userDBReadable
+                Text(model.report.userDBReadable
                     ? "In Privacy & Security › Full Disk Access, give this app Full Disk Access, then quit and reopen it. Only notification settings are shown until then."
-                    : "In Privacy & Security › Full Disk Access, give this app Full Disk Access, then quit and reopen it. Until then, stored system-wide grants are missing; the log section still works.")
-                ForEach(report.errors, id: \.self) {
+                    : "In Privacy & Security › Full Disk Access, give this app Full Disk Access, then quit and reopen it. Until then, system-wide permissions are only guessed from the log.")
+                ForEach(model.report.errors, id: \.self) {
                     Text($0).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Button("Open Privacy & Security Settings…") {
@@ -651,65 +600,48 @@ struct ContentView: View {
     }
 
     private func appLabel(_ e: Entry) -> String {
-        if let path = report.apps[e.client] {
+        if let path = model.apps[e.client] {
             let name = (path as NSString).lastPathComponent
             return e.client == "com.anthropic.claude-code" ? "\(name) (Claude Code)" : name
         }
         return e.clientIsPath ? (e.client as NSString).lastPathComponent : e.client
     }
 
-    /// The reason that belongs to the displayed status: the stored grant's if that replaced the logged one.
-    private func grantedBy(_ e: Entry) -> String? {
-        if e.fromLog, case .nowAllowed(_, let reason) = report.check(e) { return reason }
-        return e.reason
-    }
-
-    @ViewBuilder private func statusCell(_ e: Entry) -> some View {
-        switch e.fromLog ? report.check(e) : .asLogged {
-        case .asLogged:
-            statusLabel(e.status)
-        case .revoked(let change):
-            Label { Text(e.status).strikethrough() } icon: { Image(systemName: "checkmark.circle") }
-                .foregroundStyle(.secondary)
-                .help(change)
-                .accessibilityLabel("Was \(e.status). \(change)")
-        case .nowAllowed(let date, _):
-            statusLabel("allowed")
-                .help("Logged as \(e.status); allowed since \(date.formatted(date: .abbreviated, time: .shortened))")
-        case .unverifiable:
-            Label(e.status, systemImage: "checkmark.circle")
-                .foregroundStyle(e.status == "limited" ? .yellow : .green)
-                .help("Allowed when last requested. Whether it still is can’t be checked.")
-        }
-    }
-
-    private func statusLabel(_ status: String) -> some View {
-        let (symbol, color): (String, Color) = switch status {
-        case "allowed": ("checkmark.circle.fill", .green)
+    /// Outline icons mark guesses.
+    private func statusCell(_ e: Entry) -> some View {
+        let (symbol, color): (String, Color) = switch e.status {
+        case "allowed": (e.fromLog ? "checkmark.circle" : "checkmark.circle.fill", .green)
         case "limited": ("circle.lefthalf.filled", .yellow)
-        case "denied": ("xmark.circle.fill", .red)
+        case "denied": (e.fromLog ? "xmark.circle" : "xmark.circle.fill", .red)
         case "expired": ("clock.badge.xmark", .orange)
+        case "not granted": ("minus.circle.fill", .secondary)
         default: ("questionmark.circle", .secondary)
         }
-        return Label(status, systemImage: symbol).foregroundStyle(color)
-    }
-
-    private func copyReport() {
-        var lines = report.apps.sorted(by: { $0.key < $1.key }).map { "\($0.value)  [\($0.key)]" }
-        func add(_ entries: [Entry]) {
-            for e in shown(entries) {
-                var detail = [e.target, e.reason, e.scope].compactMap { $0 }
-                if let m = e.modified { detail.append(m.formatted()) }
-                lines.append("\(e.client)\t\(category(of: e.service))\t\(e.permission)\t\(e.status)\t\(detail.joined(separator: "; "))")
+        return HStack(spacing: 4) {
+            Label(e.status, systemImage: symbol).foregroundStyle(color)
+            if let warning = e.warning {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .help(warning).accessibilityLabel(warning)
             }
         }
-        add(report.entries)
-        if !report.userDBReadable {
-            lines.append("-- recent decisions (log)")
-            add(log.entries)
+    }
+
+    /// Copies what the window shows.
+    private func copyReport() {
+        func lines(_ entries: [Entry]) -> [String] {
+            shown(entries).map { e in
+                var detail = [e.target, e.reason, e.scope, e.warning].compactMap { $0 }
+                if let m = e.modified { detail.append("\(e.fromLog ? "last seen " : "")\(m.formatted())") }
+                return "\(e.client)\t\(category(of: e.service))\t\(e.permission)\t\(e.status)\t\(detail.joined(separator: "; "))"
+            }
         }
-        lines += report.errors.map { "error: \($0)" }
+        var text = lines(model.panels.confirmed)
+        if !model.report.userDBReadable {
+            text = ["-- current permissions"] + text
+                + ["-- likely permissions (guessed from the log)"] + lines(model.panels.guessed)
+        }
+        text += model.report.errors.map { "error: \($0)" }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        NSPasteboard.general.setString(text.joined(separator: "\n"), forType: .string)
     }
 }

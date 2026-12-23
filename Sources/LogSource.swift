@@ -24,7 +24,7 @@ struct LogResult {
     var error: String?
 }
 
-func readLogDecisions(known: Set<String>) -> LogResult {
+func readLogDecisions() -> LogResult {
     let log = Process()
     log.executableURL = URL(fileURLWithPath: "/usr/bin/log")
     log.arguments = [
@@ -42,7 +42,7 @@ func readLogDecisions(known: Set<String>) -> LogResult {
     guard log.terminationStatus == 0 else {
         return LogResult(error: "log show exited with status \(log.terminationStatus)")
     }
-    return parseLogDecisions(data, known: known, uid: Int(getuid()))
+    return parseLogDecisions(data, uid: Int(getuid()))
 }
 
 struct Request {
@@ -67,7 +67,7 @@ func field(_ name: String, in message: Substring) -> Substring? {
     return rest[..<(rest.firstIndex(of: ",") ?? rest.endIndex)]
 }
 
-func parseLogDecisions(_ data: Data, known: Set<String>, uid: Int) -> LogResult {
+func parseLogDecisions(_ data: Data, uid: Int) -> LogResult {
     var requests: [String: Request] = [:]
     var since: Date?
     for line in data.split(separator: UInt8(ascii: "\n")) where line.first == UInt8(ascii: "{") {
@@ -102,8 +102,7 @@ func parseLogDecisions(_ data: Data, known: Set<String>, uid: Int) -> LogResult 
     var latest: [String: (Request, Int)] = [:]
     for var r in requests.values {
         r.subject = r.subject ?? r.attributed
-        guard let service = r.service, let subject = r.subject, r.result != nil, let time = r.time,
-              isClaudeClient(subject, isPath: subject.hasPrefix("/"), known: known) else { continue }
+        guard let service = r.service, let subject = r.subject, r.result != nil, let time = r.time else { continue }
         let key = "\(r.system)|\(subject)|\(service)"
         let count = (latest[key]?.1 ?? 0) + 1
         if let prev = latest[key]?.0.time, prev > time {

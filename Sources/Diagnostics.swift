@@ -50,13 +50,24 @@ enum Diagnostics {
 
         out.append("\n== Unified log (last \(logLookBack))")
         let start = Date()
-        let log = readLogDecisions(known: Set(installedClaudeApps().keys))
+        let log = readLogDecisions()
         out.append(String(format: "took %.1f s, since %@, error %@", Date().timeIntervalSince(start),
                           log.since.map { "\($0)" } ?? "-", log.error ?? "-"))
         let report = loadReport()
-        for e in log.entries {
-            out.append("  \(e.scope) | \(e.client) | \(e.permission) | \(e.status) | \(e.reason ?? "-") | \(e.target ?? "") | \(e.modified.map { "\($0)" } ?? "") | \(report.check(e))")
+        let apps = loadExtraApps().merging(report.apps) { _, claude in claude }
+        out.append("apps: \(apps)")
+        func dump(_ title: String, _ entries: [Entry]) {
+            out.append("\n== \(title)")
+            for e in entries {
+                out.append("  \(e.scope) | \(e.client) | \(e.permission) | \(e.status) | \(e.reason ?? "-") | \(e.target ?? "") | \(e.modified.map { "\($0)" } ?? "")\(e.warning.map { " | WARNING \($0)" } ?? "")")
+            }
         }
+        let logged = log.entries.filter { isTracked($0, apps: apps) }
+        dump("Raw log decisions", logged)
+        let panels = makePanels(stored: report.entries.filter { isTracked($0, apps: apps) }, log: logged,
+                                systemReadable: report.systemDBReadable)
+        dump("Current permissions", panels.confirmed)
+        dump("Likely permissions", panels.guessed)
         return out
     }
 

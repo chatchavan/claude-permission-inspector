@@ -1,9 +1,19 @@
 # Claude Permission Inspector
 
 A small macOS app that lists the privacy permissions (TCC) and notification
-settings granted to `Claude.app` (Claude desktop) and `claude.app` (Claude Code).
-Each row has a button that opens the matching page in System Settings and a
-category (Files & Folders, Device Control and Data Access, Media & Recording, …).
+settings of `Claude.app` (Claude desktop), `claude.app` (Claude Code) and any
+other app you add. Each row has a button that opens the matching page in
+System Settings and a category (Files & Folders, Device Control and Data
+Access, Media & Recording, …).
+
+## Choosing apps
+
+Open Settings (⌘, or the toolbar button) and drag apps from the Finder into
+the list, or use "Add App…". Claude apps are found automatically and always
+included. Terminal is on the list from the start, because Claude Code run in
+Terminal uses Terminal's permissions, not its own; you can remove it.
+
+## Resetting
 
 Per-user privacy grants of bundle-identified apps also have a reset button
 that runs `tccutil reset`: the app asks again next time (it is reset, not
@@ -14,28 +24,18 @@ way. System-scope, path-based and notification rows have no reset button.
 ## macOS 27 (Golden Gate)
 
 macOS 27 moved the per-user permission database to a place no app can read,
-even with Full Disk Access. The app then shows two sections:
+even with Full Disk Access. The app then shows each permission once, in one
+of two panels:
 
-- **Stored grants**: system-wide grants (Accessibility, Screen Recording,
-  Input Monitoring, Full Disk Access, …), per-target grants and expired
-  grants, plus notification settings.
-- **Recent decisions (log)**: the latest decision macOS logged per app and
-  permission in the last 3 days (in practice: since the last restart). A
-  permission Claude didn't use in that time doesn't appear. Reading the log
-  takes about 20 seconds.
-
-In the log section, the Status column is compared with the stored grants:
-
-- Grey, struck-through "allowed": allowed when last requested, but denied or
-  removed since. The tooltip says what changed. Shown only with "Show denied".
-- Green "allowed" with a filled icon: still allowed, or allowed since the
-  logged decision.
-- Green "allowed" with an outline icon: allowed when last requested; whether
-  it still is can't be checked (e.g. per-user permissions).
-
-"Copy" always lists the status as logged.
-
-Note that Claude Code run in Terminal uses Terminal's permissions, not its own.
+- **Current permissions**: system-wide permissions (Accessibility, Screen
+  Recording, Full Disk Access, …) and notification settings, as stored by
+  macOS. A warning icon means macOS last decided differently from what is
+  stored, for example because the app's signature changed.
+- **Likely permissions (guessed from the log)**: everything else, with an
+  outline icon, from the last decision macOS logged (in practice since the
+  last restart). "Last seen" shows how old the guess is. A permission that
+  wasn't requested in that time doesn't appear. Reading the log takes about
+  25 seconds.
 
 On macOS 14–26 the app reads both databases and shows one list.
 

@@ -3,7 +3,8 @@
 A SwiftUI macOS app (no Xcode project) that lists the privacy permissions
 (TCC) and notification settings of `Claude.app` (Claude desktop,
 `com.anthropic.claudefordesktop`) and `claude.app` (Claude Code,
-`com.anthropic.claude-code`), with links to System Settings and a
+`com.anthropic.claude-code`) and of apps added in Settings (Terminal by
+default), with links to System Settings and a
 `tccutil reset` button.
 
 ## Build and run
@@ -27,7 +28,11 @@ A SwiftUI macOS app (no Xcode project) that lists the privacy permissions
 - `Sources/ClaudePermInspector.swift`: model, service labels, categories,
   System Settings anchors, TCC.db and notification readers, UI.
 - `Sources/LogSource.swift`: recent TCC decisions from the unified log.
-- `Sources/LogCheck.swift`: compares log decisions with the stored grants.
+- `Sources/Panels.swift`: which apps are listed (`isTracked`) and which panel
+  each permission goes to (`makePanels`).
+- `Sources/AppModel.swift`: shared state, background loading, app list
+  (UserDefaults key `extraApps`, bundle id -> path).
+- `Sources/SettingsView.swift`: Settings window (drag and drop, Add App…).
 - `Sources/Diagnostics.swift`: `--diagnose <report path>` launch mode.
 
 ## Data sources by macOS version (verified on 27.3, 2026-12-21)
@@ -41,8 +46,8 @@ A SwiftUI macOS app (no Xcode project) that lists the privacy permissions
 | `tccutil list` | – | not available here: only on MDM-managed Macs. Local `tccutil` only offers `reset` |
 | Unified log (`log show`, subsystem `com.apple.TCC`) | works | works, without Full Disk Access |
 
-So on macOS 27 the app shows two sections: **Stored grants** (system TCC.db +
-notifications) and **Recent decisions (log)**. The choice is made at runtime
+So on macOS 27 the app shows two panels: **Current permissions** (system
+TCC.db + notifications) and **Likely permissions (guessed from the log)**. The choice is made at runtime
 (`Report.userDBReadable`: macOS < 27 or the old user DB exists).
 
 ### Log parsing (LogSource.swift)
@@ -63,25 +68,29 @@ notifications) and **Recent decisions (log)**. The choice is made at runtime
   is a fixed 3 days (`logLookBack`) and the log loads in a background task.
 - `--style ndjson`; some records have no `eventMessage`.
 
-### Outdated log decisions (LogCheck.swift)
+### One row per permission (Panels.swift, decided 2026-12-23)
 
-- Only system-scope rows can be compared with the store. `checkLogEntry`
-  returns `revoked` (logged allowed, now denied/expired/no entry: grey
-  strikethrough with tooltip, hidden unless "Show denied"), `nowAllowed`
-  (logged not allowed, stored grant is newer: green "allowed", and "Granted
-  by" shows the stored grant's reason),
-  `unverifiable` (logged allowed, state unreadable: green outline icon) or
-  `asLogged`.
+Users only care about the current state, so each permission appears once: in
+the top panel if its state can be confirmed, else in the bottom panel.
+
+- Only system-scope permissions can be confirmed, and only if the system
+  TCC.db is readable. Per-user ones are always guesses (outline icons).
 - A removed grant usually has **no** row in `access`, not a denied one. A
-  missing row counts as revoked only if the log reason is user consent, user
-  set or system set: entitlements and policies allow without a row.
-- Post Events and Input Monitoring without a row are `unverifiable` while
-  Accessibility is stored as allowed, which may cover them (unconfirmed).
-- `nowAllowed` needs a stored grant newer than the log line: tccd can deny
-  despite an older grant (signature mismatch).
+  logged permission without a row is "not granted" (top panel), unless the
+  log says allowed for a reason that needs no row (entitlement, policy): then
+  it stays a guess.
+- Accessibility seems to cover Input Monitoring without a row: on 27.3 both
+  Claude apps went from "not decided" to allowed after their Accessibility
+  grants, with no `ListenEvent` row. The same is assumed for Post Events. Without a
+  row these two stay guesses while Accessibility is stored as allowed.
+- Warning icon: the log has a decision newer than the stored row that
+  contradicts it. tccd can deny despite a grant (signature mismatch). Not for
+  per-target grants: log lines don't name the target.
 - The stored grants are read again after the log, which takes ~25 s.
-- "Copy" deliberately lists the raw log status (user's decision, 2026-12-23).
-- `--diagnose` prints the check result at the end of each log line.
+- All apps' entries are loaded and filtered on display, so changing the app
+  list needs no reload.
+- authValue 1 is shown as "not decided". "Copy" copies what the window shows.
+- `--diagnose` prints the raw log decisions and both panels.
 
 ### Other TCC.db tables (system DB, macOS 27)
 
