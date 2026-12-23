@@ -6,7 +6,7 @@ import Foundation
 enum LogCheck: Equatable {
     case asLogged  // agrees with the stored grant, or wasn't allowed in the first place
     case revoked(String)  // logged as allowed, no longer so; the text says what changed
-    case nowAllowed(Date?)  // logged as not allowed, allowed in the store since then
+    case nowAllowed(Date, reason: String?)  // logged as not allowed, allowed in the store since then
     case unverifiable  // logged as allowed, but the current state can't be read
 }
 
@@ -33,7 +33,7 @@ func checkLogEntry(_ e: Entry, stored: [Entry]?) -> LogCheck {
         // tccd can deny in spite of an older stored grant (e.g. when the app's
         // signature no longer matches it), so only a newer grant counts.
         guard let changed = allowed?.modified, let seen = e.modified, changed > seen else { return .asLogged }
-        return .nowAllowed(changed)
+        return .nowAllowed(changed, reason: allowed?.reason)
     }
     if allowed != nil { return .asLogged }
     guard let reason = e.reason, storedReasons.contains(reason) else { return .unverifiable }

@@ -595,7 +595,7 @@ struct ContentView: View {
             }
             TableColumn("Status") { e in statusCell(e) }
                 .width(min: 80, ideal: 90)
-            TableColumn("Granted by") { e in Text(e.reason ?? "") }
+            TableColumn("Granted by") { e in Text(grantedBy(e) ?? "") }
                 .width(min: 80, ideal: 110)
             TableColumn("Scope") { e in Text(e.scope) }
                 .width(min: 50, ideal: 60)
@@ -658,6 +658,12 @@ struct ContentView: View {
         return e.clientIsPath ? (e.client as NSString).lastPathComponent : e.client
     }
 
+    /// The reason that belongs to the displayed status: the stored grant's if that replaced the logged one.
+    private func grantedBy(_ e: Entry) -> String? {
+        if e.fromLog, case .nowAllowed(_, let reason) = report.check(e) { return reason }
+        return e.reason
+    }
+
     @ViewBuilder private func statusCell(_ e: Entry) -> some View {
         switch e.fromLog ? report.check(e) : .asLogged {
         case .asLogged:
@@ -667,10 +673,9 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
                 .help(change)
                 .accessibilityLabel("Was \(e.status). \(change)")
-        case .nowAllowed(let date):
+        case .nowAllowed(let date, _):
             statusLabel("allowed")
-                .help("Logged as \(e.status); allowed since"
-                    + (date.map { " \($0.formatted(date: .abbreviated, time: .shortened))" } ?? " then"))
+                .help("Logged as \(e.status); allowed since \(date.formatted(date: .abbreviated, time: .shortened))")
         case .unverifiable:
             Label(e.status, systemImage: "checkmark.circle")
                 .foregroundStyle(e.status == "limited" ? .yellow : .green)

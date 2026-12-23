@@ -68,7 +68,8 @@ notifications) and **Recent decisions (log)**. The choice is made at runtime
 - Only system-scope rows can be compared with the store. `checkLogEntry`
   returns `revoked` (logged allowed, now denied/expired/no entry: grey
   strikethrough with tooltip, hidden unless "Show denied"), `nowAllowed`
-  (logged not allowed, stored grant is newer: green "allowed"),
+  (logged not allowed, stored grant is newer: green "allowed", and "Granted
+  by" shows the stored grant's reason),
   `unverifiable` (logged allowed, state unreadable: green outline icon) or
   `asLogged`.
 - A removed grant usually has **no** row in `access`, not a denied one. A
