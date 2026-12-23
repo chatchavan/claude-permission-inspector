@@ -416,8 +416,14 @@ func loadReport() -> Report {
 
 // MARK: - UI
 
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
 @main
 struct ClaudePermInspectorApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     init() { Diagnostics.runIfRequested() }
 
     var body: some Scene {
