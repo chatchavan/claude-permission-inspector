@@ -24,6 +24,17 @@ even with Full Disk Access. The app then shows two sections:
   permission Claude didn't use in that time doesn't appear. Reading the log
   takes about 20 seconds.
 
+In the log section, the Status column is compared with the stored grants:
+
+- Grey, struck-through "allowed": allowed when last requested, but denied or
+  removed since. The tooltip says what changed. Shown only with "Show denied".
+- Green "allowed" with a filled icon: still allowed, or allowed since the
+  logged decision.
+- Green "allowed" with an outline icon: allowed when last requested; whether
+  it still is can't be checked (e.g. per-user permissions).
+
+"Copy" always lists the status as logged.
+
 Note that Claude Code run in Terminal uses Terminal's permissions, not its own.
 
 On macOS 14–26 the app reads both databases and shows one list.

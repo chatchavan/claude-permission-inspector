@@ -27,6 +27,7 @@ A SwiftUI macOS app (no Xcode project) that lists the privacy permissions
 - `Sources/ClaudePermInspector.swift`: model, service labels, categories,
   System Settings anchors, TCC.db and notification readers, UI.
 - `Sources/LogSource.swift`: recent TCC decisions from the unified log.
+- `Sources/LogCheck.swift`: compares log decisions with the stored grants.
 - `Sources/Diagnostics.swift`: `--diagnose <report path>` launch mode.
 
 ## Data sources by macOS version (verified on 27.3, 2026-12-21)
@@ -61,6 +62,25 @@ notifications) and **Recent decisions (log)**. The choice is made at runtime
   these entries in practice only go back to the last boot. So the look-back
   is a fixed 3 days (`logLookBack`) and the log loads in a background task.
 - `--style ndjson`; some records have no `eventMessage`.
+
+### Outdated log decisions (LogCheck.swift)
+
+- Only system-scope rows can be compared with the store. `checkLogEntry`
+  returns `revoked` (logged allowed, now denied/expired/no entry: grey
+  strikethrough with tooltip, hidden unless "Show denied"), `nowAllowed`
+  (logged not allowed, stored grant is newer: green "allowed"),
+  `unverifiable` (logged allowed, state unreadable: green outline icon) or
+  `asLogged`.
+- A removed grant usually has **no** row in `access`, not a denied one. A
+  missing row counts as revoked only if the log reason is user consent, user
+  set or system set: entitlements and policies allow without a row.
+- Post Events and Input Monitoring without a row are `unverifiable` while
+  Accessibility is stored as allowed, which may cover them (unconfirmed).
+- `nowAllowed` needs a stored grant newer than the log line: tccd can deny
+  despite an older grant (signature mismatch).
+- The stored grants are read again after the log, which takes ~25 s.
+- "Copy" deliberately lists the raw log status (user's decision, 2026-12-23).
+- `--diagnose` prints the check result at the end of each log line.
 
 ### Other TCC.db tables (system DB, macOS 27)
 

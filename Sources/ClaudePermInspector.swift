@@ -222,6 +222,9 @@ struct Report {
     var entries: [Entry] = []
     var errors: [String] = []
     var userDBReadable = true  // false on macOS 27+: per-user grants come from the log
+    var systemDBReadable = false
+
+    func check(_ e: Entry) -> LogCheck { checkLogEntry(e, stored: systemDBReadable ? entries : nil) }
 }
 
 let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -404,6 +407,7 @@ func loadReport() -> Report {
         let (entries, err) = readTCC(path, scope: scope, known: known)
         report.entries += entries
         if let err { report.errors.append(err) }
+        if path == systemTCC { report.systemDBReadable = err == nil }
     }
     report.entries += readNotifications(known: known)
     report.entries.sort(by: entryOrder)
@@ -435,6 +439,17 @@ struct ContentView: View {
         showDenied ? entries : entries.filter { $0.status == "allowed" || $0.status == "limited" }
     }
 
+    /// Log entries are filtered by the status they are displayed with.
+    private var shownLog: [Entry] {
+        showDenied ? log.entries : log.entries.filter {
+            switch report.check($0) {
+            case .revoked: false
+            case .nowAllowed: true
+            case .asLogged, .unverifiable: isGranted($0.status)
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !report.errors.isEmpty { accessBanner }
@@ -463,7 +478,7 @@ struct ContentView: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         sectionHeader("Recent decisions (log)", logCaption)
-                        entryTable(shown(log.entries), empty: logEmptyText)
+                        entryTable(shownLog, empty: logEmptyText)
                             .overlay { if logLoading { ProgressView("Reading the system log…") } }
                     }
                 }
@@ -509,7 +524,10 @@ struct ContentView: View {
         let known = Set(report.apps.keys)
         Task.detached {
             let result = readLogDecisions(known: known)
+            // Reading the log takes a while: compare it with grants read after it.
+            let current = loadReport()
             await MainActor.run {
+                report = current
                 log = result
                 logLoading = false
             }
@@ -569,7 +587,7 @@ struct ContentView: View {
             TableColumn("Detail") { e in
                 Text(e.target.map { e.service == "kTCCServiceAppleEvents" && !e.fromLog ? "→ \($0)" : $0 } ?? "")
             }
-            TableColumn("Status") { e in statusLabel(e.status) }
+            TableColumn("Status") { e in statusCell(e) }
                 .width(min: 80, ideal: 90)
             TableColumn("Granted by") { e in Text(e.reason ?? "") }
                 .width(min: 80, ideal: 110)
@@ -632,6 +650,26 @@ struct ContentView: View {
             return e.client == "com.anthropic.claude-code" ? "\(name) (Claude Code)" : name
         }
         return e.clientIsPath ? (e.client as NSString).lastPathComponent : e.client
+    }
+
+    @ViewBuilder private func statusCell(_ e: Entry) -> some View {
+        switch e.fromLog ? report.check(e) : .asLogged {
+        case .asLogged:
+            statusLabel(e.status)
+        case .revoked(let change):
+            Label { Text(e.status).strikethrough() } icon: { Image(systemName: "checkmark.circle") }
+                .foregroundStyle(.secondary)
+                .help(change)
+                .accessibilityLabel("Was \(e.status). \(change)")
+        case .nowAllowed(let date):
+            statusLabel("allowed")
+                .help("Logged as \(e.status); allowed since"
+                    + (date.map { " \($0.formatted(date: .abbreviated, time: .shortened))" } ?? " then"))
+        case .unverifiable:
+            Label(e.status, systemImage: "checkmark.circle")
+                .foregroundStyle(e.status == "limited" ? .yellow : .green)
+                .help("Allowed when last requested. Whether it still is can’t be checked.")
+        }
     }
 
     private func statusLabel(_ status: String) -> some View {

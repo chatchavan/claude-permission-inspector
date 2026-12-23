@@ -53,8 +53,9 @@ enum Diagnostics {
         let log = readLogDecisions(known: Set(installedClaudeApps().keys))
         out.append(String(format: "took %.1f s, since %@, error %@", Date().timeIntervalSince(start),
                           log.since.map { "\($0)" } ?? "-", log.error ?? "-"))
+        let report = loadReport()
         for e in log.entries {
-            out.append("  \(e.scope) | \(e.client) | \(e.permission) | \(e.status) | \(e.reason ?? "-") | \(e.target ?? "") | \(e.modified.map { "\($0)" } ?? "")")
+            out.append("  \(e.scope) | \(e.client) | \(e.permission) | \(e.status) | \(e.reason ?? "-") | \(e.target ?? "") | \(e.modified.map { "\($0)" } ?? "") | \(report.check(e))")
         }
         return out
     }
